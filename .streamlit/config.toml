@@ -49,4 +49,4 @@ paddingTop = "0.75rem"
 paddingBottom = "1rem"
 
 [server]
-headless = false
+headless = true 
