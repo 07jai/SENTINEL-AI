@@ -26,6 +26,7 @@ st.set_page_config(
 
 core.init_database()
 core.sync_alerts_from_history()
+core.seed_demo_data_if_empty()
 
 
 # =========================================================

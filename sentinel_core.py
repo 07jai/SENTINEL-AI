@@ -2039,6 +2039,32 @@ def sync_alerts_from_history() -> None:
             save_alert(item)
 
 
+def seed_demo_data_if_empty() -> int:
+    """
+    Auto-seed the 18 simulated multilingual demo events ONLY when the database
+    is completely empty (e.g. first startup on Streamlit Cloud). Never modifies
+    an already-populated local database.
+    """
+    conn = get_conn()
+    count = int(conn.execute("SELECT COUNT(*) FROM analysis_logs").fetchone()[0])
+    conn.close()
+    if count > 0:
+        return 0
+
+    hist_snap: list[dict[str, Any]] = []
+    seeded = 0
+    for ev in LIVE_FEED_EVENTS:
+        res = run_analysis(ev["message"], source=ev.get("source", "SIM-DEMO"), history_rows=hist_snap)
+        save_analysis(res)
+        if res["level"] != "LOW":
+            save_alert(res)
+        hist_snap.insert(0, res)
+        seeded += 1
+
+    append_audit("DEMO_SEED_LOADED", f"Auto-seeded {seeded} simulated multilingual events on empty DB")
+    return seeded
+
+
 # =========================================================
 # NETWORKX CAMPAIGN GRAPH BUILDER (FOR INTERACTIVE ECHARTS)
 # =========================================================
