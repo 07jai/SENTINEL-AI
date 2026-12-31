@@ -662,8 +662,18 @@ def detect_language(text: str) -> tuple[str, float]:
     try:
         from langdetect import DetectorFactory, detect_langs
 
+        # Strip URLs, defanged URLs, emails, UPI IDs, and phone numbers so IoCs
+        # don't mislead statistical language detection on short messages.
+        stripped = re.sub(r"h(?:tt|xx)ps?://\S+", " ", text, flags=re.IGNORECASE)
+        stripped = re.sub(r"\S+@\S+", " ", stripped)
+        stripped = re.sub(r"\b\d+\b", " ", stripped)
+        stripped = re.sub(r"\s+", " ", stripped).strip()
+        alpha_words = re.findall(r"[a-zA-Z]{2,}", stripped)
+        if len(alpha_words) < 4 and not re.search(r"[^\x00-\x7F]", stripped):
+            return ("Tanglish" if tanglish_hits == 1 else "Hinglish" if hinglish_hits == 1 else "English"), 0.55
+
         DetectorFactory.seed = 0
-        langs = detect_langs(text)
+        langs = detect_langs(stripped or text)
         if langs:
             top = langs[0]
             names = {
@@ -1626,6 +1636,52 @@ def run_analysis(
     evidence_hash = generate_hash(raw_message)
     ts_local = now_local()
     ts_utc = now_utc()
+
+    if not raw_message:
+        empty_inds = {
+            "URLs": [], "Domains": [], "IP Addresses": [], "Emails": [],
+            "UPI IDs": [], "Phone Numbers": [], "Social Handles": [],
+            "APK / Executables": [], "Crypto Wallets": [], "File Hashes": [],
+        }
+        empty_inj = {
+            "detected": False, "flags": [], "zero_width_count": 0,
+            "sanitised_text": "", "delimited_payload": "", "override_blocked": False,
+        }
+        return {
+            "time": ts_local,
+            "utc_time": ts_utc,
+            "source": source,
+            "message": "",
+            "defanged_message": "",
+            "language": "Unknown",
+            "lang_confidence": 0.0,
+            "english_gloss": "",
+            "indicators": empty_inds,
+            "defanged_indicators": empty_inds,
+            "static_analysis": {
+                "max_entropy": 0.0, "suspicious_tlds": [], "typosquat_hits": [],
+                "shortener_hits": [], "punycode_hits": [], "raw_ip_url": False,
+                "benign_domains": [], "findings": [],
+                "static_only_notice": "Zero active URL/APK execution. Optional external TI lookups are OFF by default.",
+            },
+            "ti_checks": [],
+            "prompt_injection": empty_inj,
+            "patterns": [],
+            "matches": [],
+            "campaign_id": "",
+            "graph_boost": 0,
+            "rule_score": 0,
+            "ml_prob": 0.0,
+            "score": 0,
+            "level": "LOW",
+            "category": "Benign / Low Risk",
+            "reasons": ["Empty input — no threat analysis performed."],
+            "hash": evidence_hash,
+            "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+            "delimited_payload": "",
+            "ai_rationale": "Empty input received; no threat indicators evaluated.",
+        }
+
     injection = inspect_prompt_injection(raw_message)
     safe_text = injection["sanitised_text"]
 
@@ -2013,7 +2069,7 @@ def build_campaign_graph(history: list[dict[str, Any]]) -> tuple[nx.Graph, list[
             snippet=item.get("defanged_message", item.get("message", ""))[:90],
         )
 
-        if cmp_id:
+        if cmp_id and level != "LOW":
             if cmp_id not in cmp_meta:
                 cmp_meta[cmp_id] = {
                     "campaign_id": cmp_id,
@@ -2050,7 +2106,7 @@ def build_campaign_graph(history: list[dict[str, Any]]) -> tuple[nx.Graph, list[
                 ioc_node = f"IOC:{cat}:{val}"
                 graph.add_node(ioc_node, node_type="ioc", ioc_type=cat, label=val)
                 graph.add_edge(msg_node, ioc_node, relation=cat)
-                if cmp_id:
+                if cmp_id and level != "LOW":
                     graph.add_edge(cmp_id, ioc_node, relation="shared_ioc")
                     cmp_meta[cmp_id]["shared_iocs"].add(val)
 
